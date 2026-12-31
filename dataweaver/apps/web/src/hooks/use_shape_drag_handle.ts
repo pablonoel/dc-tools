@@ -1,6 +1,15 @@
 import { type PointerEvent as ReactPointerEvent, useCallback } from 'react';
-import { type TLShapeId, useEditor } from 'tldraw';
-import { GRID_SIZE, snapToGrid } from '~/functions/snap_to_grid';
+import { EditorAtom, type TLShapeId, useEditor } from 'tldraw';
+
+/**
+ * Whether a drag handle is moving shapes. Handles bypass tldraw's translating
+ * state (they drive shapes via `editor.updateShapes`), so anything that needs
+ * to know about a drag in progress reads this as well.
+ */
+export const isDragHandleActive = new EditorAtom(
+  'isDragHandleActive',
+  () => false,
+);
 
 /**
  * Returns a `pointerdown` handler that turns an element into a drag handle for
@@ -34,6 +43,7 @@ export const useShapeDragHandle = (
       if (origins.length === 0) return;
 
       editor.markHistoryStoppingPoint(historyLabel);
+      isDragHandleActive.set(editor, true);
 
       const zoom = editor.getZoomLevel();
       const originClientX = event.clientX;
@@ -67,24 +77,7 @@ export const useShapeDragHandle = (
           target.releasePointerCapture(endEvent.pointerId);
         }
 
-        // This handle bypasses TLDraw's translating state machine (it drives
-        // shapes directly via `editor.updateShapes`), so it doesn't get
-        // `ShapeUtil.onTranslateEnd`'s snap for free - snap explicitly here.
-        const deltaX = (endEvent.clientX - originClientX) / zoom;
-        const deltaY = (endEvent.clientY - originClientY) / zoom;
-
-        // Skip the snap on a plain click (no movement) so an off-grid card
-        // doesn't jump when the user just presses the handle without dragging.
-        if (deltaX !== 0 || deltaY !== 0) {
-          editor.updateShapes(
-            origins.map((origin) => ({
-              id: origin.id,
-              type: origin.type,
-              x: snapToGrid(origin.x + deltaX, GRID_SIZE),
-              y: snapToGrid(origin.y + deltaY, GRID_SIZE),
-            })),
-          );
-        }
+        isDragHandleActive.set(editor, false);
 
         // Restore the cursor to what it was before the drag started
         target.style.cursor = previousCursor;

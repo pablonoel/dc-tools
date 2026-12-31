@@ -1,5 +1,4 @@
 import {
-  ArrangeMenuSubmenu,
   ClipboardMenuGroup,
   DefaultContextMenu,
   ReorderMenuSubmenu,
@@ -27,7 +26,6 @@ export const ContextMenu = (props: TLUiContextMenuProps) => {
     return (
       <DefaultContextMenu {...props}>
         <TldrawUiMenuGroup id="modify">
-          <ArrangeMenuSubmenu />
           <ReorderMenuSubmenu />
         </TldrawUiMenuGroup>
         <ClipboardMenuGroup />

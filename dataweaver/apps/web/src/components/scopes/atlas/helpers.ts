@@ -53,6 +53,20 @@ export type CardBounds = CardPosition & CardSize;
 /** The card shape as stored on the tldraw canvas. */
 export type CardShape = TLShape<'card'>;
 
+/** Whether a shape is one of our cards. */
+export const isCard = (shape: TLShape): shape is CardShape =>
+  shape.type === 'card';
+
+/** Convert a shape's position and size into `CardBounds`. */
+export const mapShapeToBounds = (
+  shape: Pick<CardShape, 'x' | 'y' | 'props'>,
+): CardBounds => ({
+  x: shape.x,
+  y: shape.y,
+  w: shape.props.w,
+  h: shape.props.h,
+});
+
 export { snapToGrid } from '~/functions/snap_to_grid';
 
 /** Convert card content into `TLShape` for placement on the canvas. */

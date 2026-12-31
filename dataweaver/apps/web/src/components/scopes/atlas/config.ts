@@ -51,6 +51,17 @@ const DISABLED_ACTION_IDS = [
 
   // Move to page (Atlas is single-page)
   'move-to-new-page',
+
+  // Zoom — the canvas is fixed at 100%
+  'zoom-in',
+  'zoom-in-on-cursor',
+  'zoom-out',
+  'zoom-out-on-cursor',
+  'zoom-to-100',
+  'zoom-to-fit',
+  'zoom-to-selection',
+  'select-zoom-tool',
+  'back-to-content',
 ] as const;
 
 /**
@@ -76,58 +87,40 @@ export const ATLAS_SHAPES = [ShapeCardUtil] as const;
 /** Overlay utils for tldraw. */
 export const ATLAS_OVERLAYS = [AtlasSelectionForegroundOverlayUtil] as const;
 
-/** Atlas min zoom level. This is the minimum zoom enforced by tldraw. */
-export const MIN_ZOOM = 0.25;
-
-/** Atlas max zoom level. This is the maximum zoom enforced by tldraw. */
-export const MAX_ZOOM = 3.25;
-
-/**
- * The range the actual zoom is rescaled onto for display in the controls.
- * Anchored so tldraw's 1:1 zoom (level 1.0) reads as 100% at the midpoint.
- */
-export const ZOOM_DISPLAY_RANGE = [0, 400] as const;
-
-/**
- * How much the displayed zoom value changes per zoom in / out step. We divide
- * the display range evenly (i.e. here 400 / 25 = 16 steps).
- */
-const ZOOM_DISPLAY_STEP = 25;
-
-/** The number of discrete zoom steps between `MIN_ZOOM` and `MAX_ZOOM`. */
-const ZOOM_STEP_COUNT =
-  (ZOOM_DISPLAY_RANGE[1] - ZOOM_DISPLAY_RANGE[0]) / ZOOM_DISPLAY_STEP;
-
-/**
- * The discrete zoom levels the controls step through, generated so they stay
- * evenly spaced across [MIN_ZOOM, MAX_ZOOM] — that even spacing is what makes
- * the displayed value increment by a constant `ZOOM_DISPLAY_STEP`.
- */
-export const ZOOM_STEPS: readonly number[] = Array.from(
-  { length: ZOOM_STEP_COUNT + 1 },
-  (_, index) => MIN_ZOOM + (index * (MAX_ZOOM - MIN_ZOOM)) / ZOOM_STEP_COUNT,
-);
-
 export {
   CARD_SIZE_MIN,
   CARD_VARIANT_SIZE_DEFAULT,
 } from '~/components/elements/card/config';
 export { GRID_SIZE } from '~/functions/snap_to_grid';
 
-/** The card grid layout for each breakpoint. */
+/**
+ * Row gutter and side margins at each breakpoint, in px. From tablet up the
+ * right margin also clears the floating tools; on mobile that would cost too
+ * much width, and scrolling moves a card out from under them anyway.
+ */
 export const CARD_GRID = {
-  laptop: { breakpoint: BREAKPOINT_LAPTOP, columns: 3, gutter: 56 },
-  tablet: { breakpoint: BREAKPOINT_TABLET, columns: 2, gutter: 48 },
-  mobile: { columns: 1, gutter: 32 },
+  laptop: {
+    breakpoint: BREAKPOINT_LAPTOP,
+    gutter: 40,
+    marginLeft: 24,
+    marginRight: 92,
+  },
+  tablet: {
+    breakpoint: BREAKPOINT_TABLET,
+    gutter: 40,
+    marginLeft: 24,
+    marginRight: 92,
+  },
+  mobile: { gutter: 32, marginLeft: 16, marginRight: 16 },
 } as const;
 
-/**
- * The display-zoom percentage cap applied when focusing a pair of cards.
- * Prevents the camera from zooming in too far when both cards are close.
- */
-export const FOCUS_ZOOM_DISPLAY_CAP = 125;
+/** Space kept clear above content for the controls and a card's actions bar. */
+export const SCROLL_INSET_TOP = 128;
 
-/** Animation used when the camera pans to reveal a freshly placed card. */
+/** Space kept clear below content for the prompt. */
+export const SCROLL_INSET_BOTTOM = 220;
+
+/** Animation used when scrolling to reveal a card. */
 export const KEEP_IN_VIEW_ANIMATION: TLCameraMoveOptions['animation'] = {
   duration: 500,
   easing: cubicBezier(...EASE_OUT),

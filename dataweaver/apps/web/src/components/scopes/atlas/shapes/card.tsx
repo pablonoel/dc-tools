@@ -197,18 +197,8 @@ export class ShapeCardUtil extends ShapeUtil<ShapeCard> {
     return { ...resized, props: { ...resized.props, isManuallyResized: true } };
   };
 
-  // Dragging and resizing stay free — only the value at pointer-up snaps to
-  // the grid, so it lands on the same dots the `Grid` background renders.
-  override onTranslateEnd = (
-    _initial: ShapeCard,
-    shape: ShapeCard,
-  ): TLShapePartial<ShapeCard> => ({
-    id: shape.id,
-    type: shape.type,
-    x: snapToGrid(shape.x, GRID_SIZE),
-    y: snapToGrid(shape.y, GRID_SIZE),
-  });
-
+  // Resizing stays free — only the size at pointer-up snaps to the grid. The
+  // position isn't the card's to pick: see `registerCardFlow`.
   override onResizeEnd = (
     _initial: ShapeCard,
     shape: ShapeCard,
@@ -220,8 +210,6 @@ export class ShapeCardUtil extends ShapeUtil<ShapeCard> {
     return {
       id: shape.id,
       type: shape.type,
-      x: snapToGrid(shape.x, GRID_SIZE),
-      y: snapToGrid(shape.y, GRID_SIZE),
       props: {
         w: Math.max(CARD_SIZE_MIN.w, snapToGrid(shape.props.w, GRID_SIZE)),
         ...(isChart

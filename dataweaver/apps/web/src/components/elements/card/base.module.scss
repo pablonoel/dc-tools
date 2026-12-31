@@ -87,11 +87,17 @@
   box-shadow: var(--shadow-elevated);
 
   @include prefers-motion {
-    transition: border-color 0.1s $ease-linear;
+    transition:
+      border-color 0.1s $ease-linear,
+      box-shadow 0.2s $ease-out;
   }
 
   [data-selection="single"] &,
   [data-selection="multiple"] & {
     border-color: rgb(var(--color-card-surface-selected));
+  }
+
+  [data-is-dragged="true"] & {
+    box-shadow: var(--shadow-lifted);
   }
 }

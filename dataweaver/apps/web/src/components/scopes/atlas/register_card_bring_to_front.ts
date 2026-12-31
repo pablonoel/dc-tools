@@ -26,8 +26,10 @@ export const registerCardBringToFront = (editor: Editor): (() => void) => {
 
       // Get all selected IDs so that if the user is moving multiple cards, we
       // bring them all to front together
-      const selectedIds = editor.getSelectedShapeIds();
-      const ids = selectedIds.includes(next.id) ? selectedIds : [next.id];
+      const ids = editor.getSelectedShapeIds();
+
+      // Cards making room for the dragged one move too, but stay behind it
+      if (!ids.includes(next.id)) return;
 
       // This fires on every drag tick, once per card per frame; so a naive
       // 'bringToFront' would run redundant index math and store writes on

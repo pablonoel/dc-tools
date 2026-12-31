@@ -1,6 +1,7 @@
 import { createShapeId, type Editor, type TLShapeId } from 'tldraw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CARD_GRID } from './config';
+import { resolveLayoutArea } from './card_layout';
+import { CARD_GRID, SCROLL_INSET_TOP } from './config';
 import type { CardBounds, CardSize } from './helpers';
 import { registerCardPlacement } from './register_card_placement';
 
@@ -9,7 +10,7 @@ const CHART: CardSize = { w: 420, h: 720 };
 
 const LAPTOP_WIDTH = 1920;
 const MOBILE_WIDTH = 400;
-const { gutter: LAPTOP_GUTTER, columns: LAPTOP_COLUMNS } = CARD_GRID.laptop;
+const { gutter: GUTTER, marginLeft: LEFT } = CARD_GRID.laptop;
 
 interface StubShape {
   id: TLShapeId;
@@ -34,7 +35,6 @@ const stubEditor = (screenWidth: number) => {
 
   const editor = {
     getViewportScreenBounds: () => ({ width: screenWidth, height: 1080 }),
-    getViewportPageBounds: () => ({ minX: 0, minY: 0, maxX: 1920, maxY: 1080 }),
     getCurrentPageShapes: () => shapes,
     getShape: (id: TLShapeId) => shapes.find((shape) => shape.id === id),
     isIn: () => false,
@@ -106,195 +106,96 @@ describe('registerCardPlacement', () => {
   });
 
   // Test: First card on an empty canvas.
-  // Situation: No cards exist and no cursor has been established.
-  // Expectation: The card roots one gutter inside the viewport's top-left.
-  it('roots the grid at the viewport corner when the canvas is empty', () => {
+  // Situation: No cards exist yet.
+  // Expectation: The card starts at the left margin, clear of the controls.
+  it('starts at the top left when the canvas is empty', () => {
     const placement = registerCardPlacement(canvas.editor);
 
-    const position = placement.place(createShapeId('a'), TABLE, {
-      kind: 'batch',
-      widths: [TABLE.w],
-    });
+    const bounds = placement.place(createShapeId('a'), TABLE, true);
 
-    expect(position).toEqual({ x: LAPTOP_GUTTER, y: LAPTOP_GUTTER });
+    expect(bounds).toEqual({ x: LEFT, y: SCROLL_INSET_TOP, ...TABLE });
   });
 
-  // Test: A new row clears a card the user dragged below the grid.
-  // Situation: The cursor is rooted on a card that was dragged far down, so
-  //   the tracked row's own height says nothing about the canvas.
-  // Expectation: The next batch lands below the lowest card, not beside it.
+  // Test: A query's usual three cards on a full HD screen.
+  // Situation: Table, notes and chart arrive together at 1920px.
+  // Expectation: All three share one row that fits the viewport.
+  it('fits table, notes and chart on one row at 1920px', () => {
+    const placement = registerCardPlacement(canvas.editor);
+
+    const placed = [TABLE, TABLE, CHART].map((size, index) => {
+      const id = createShapeId(`card-${index}`);
+      const bounds = placement.place(id, size, index === 0);
+      canvas.commit(id, bounds);
+      return bounds;
+    });
+
+    expect(new Set(placed.map(({ y }) => y)).size).toBe(1);
+    const { right } = resolveLayoutArea(canvas.editor);
+    for (const { x, w } of placed) expect(x + w).toBeLessThanOrEqual(right);
+  });
+
+  // Test: Cards wider than the viewport.
+  // Situation: Two default-width tables arrive on a phone.
+  // Expectation: Both shrink to the available width and stack.
+  it('shrinks and stacks cards on a narrow viewport', () => {
+    const mobile = stubEditor(MOBILE_WIDTH);
+    const placement = registerCardPlacement(mobile.editor);
+    const { left, width } = resolveLayoutArea(mobile.editor);
+
+    const first = placement.place(createShapeId('a'), TABLE, true);
+    mobile.commit(createShapeId('a'), first);
+    const second = placement.place(createShapeId('b'), TABLE, false);
+
+    expect([first.x, second.x]).toEqual([left, left]);
+    expect([first.w, second.w]).toEqual([width, width]);
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.h);
+  });
+
+  // Test: A new row clears a card the user dragged below the others.
+  // Situation: One card sits at the top, another far down the page.
+  // Expectation: The next set lands below the lowest card, not beside it.
   it('starts a new row below the lowest card on the canvas', () => {
     const placement = registerCardPlacement(canvas.editor);
 
-    canvas.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
-    canvas.commit(createShapeId('dragged'), { x: 0, y: 4000, ...TABLE });
+    canvas.commit(createShapeId('existing'), { x: LEFT, y: 0, ...TABLE });
+    canvas.commit(createShapeId('dragged'), { x: LEFT, y: 4000, ...TABLE });
 
-    const position = placement.place(createShapeId('new'), TABLE, {
-      kind: 'batch',
-      widths: [TABLE.w],
-    });
+    const { x, y } = placement.place(createShapeId('new'), TABLE, true);
 
-    expect(position.y).toBe(4000 + TABLE.h + LAPTOP_GUTTER);
+    expect({ x, y }).toEqual({ x: LEFT, y: 4000 + TABLE.h + GUTTER });
   });
 
-  // Test: A paste wider than the grid wraps without overlapping itself.
+  // Test: A paste wider than the viewport wraps without overlapping itself.
   // Situation: Four cards arrive in one `createShapes` call, so none of them
-  //   reaches the store before the next is placed — a multi-card paste.
-  // Expectation: The card that wraps clears the row its siblings occupy.
-  it('wraps a multi-card paste below its own first row', () => {
+  //   reaches the store before the next is placed.
+  // Expectation: No two clones overlap and none crosses the right edge.
+  it('wraps a multi-card paste', () => {
     registerCardPlacement(canvas.editor);
+    canvas.commit(createShapeId('existing'), { x: LEFT, y: 0, ...TABLE });
 
-    canvas.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
+    const placed = canvas.createClones([TABLE, TABLE, TABLE, TABLE]);
 
-    const placed = canvas.createClones(
-      Array.from({ length: LAPTOP_COLUMNS + 1 }, () => TABLE),
-    );
-
-    const [rowStart, ...rest] = placed;
-    const wrapped = rest[rest.length - 1];
-    if (!rowStart || !wrapped) throw new Error('expected a wrapped card');
-
-    for (const sibling of placed.slice(0, LAPTOP_COLUMNS)) {
-      expect(overlaps(wrapped, sibling)).toBe(false);
+    const { right } = resolveLayoutArea(canvas.editor);
+    for (const [index, clone] of placed.entries()) {
+      expect(clone.x + clone.w).toBeLessThanOrEqual(right);
+      for (const sibling of placed.slice(index + 1)) {
+        expect(overlaps(clone, sibling)).toBe(false);
+      }
     }
-    expect(wrapped.y).toBe(rowStart.y + TABLE.h + LAPTOP_GUTTER);
+    expect(new Set(placed.map(({ y }) => y)).size).toBe(2);
   });
 
-  // Test: Single-column duplicate of two cards.
-  // Situation: Mobile grid, two clones created in one operation.
-  // Expectation: The second clone stacks below the first rather than on it.
-  it('stacks a single-column paste instead of overlapping it', () => {
-    const mobile = stubEditor(MOBILE_WIDTH);
-    registerCardPlacement(mobile.editor);
-
-    mobile.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
-
-    const [first, second] = mobile.createClones([TABLE, TABLE]);
-    if (!first || !second) throw new Error('expected two clones');
-
-    expect(overlaps(first, second)).toBe(false);
-    expect(second.y).toBeGreaterThanOrEqual(first.y + TABLE.h);
-  });
-
-  // Test: A paste is centered on the canvas's content.
-  // Situation: Two clones of different widths pasted under one existing card.
-  //   The first clone is placed before its sibling exists, so the row can
-  //   only be centered if the batch was read from the creation itself.
-  // Expectation: The row's midpoint matches the content's midpoint.
-  it('centers a pasted row on the existing content', () => {
-    registerCardPlacement(canvas.editor);
-
-    canvas.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
-    const contentCenter = TABLE.w / 2;
-
-    const placed = canvas.createClones([TABLE, CHART]);
-    const rowLeft = Math.min(...placed.map((card) => card.x));
-    const rowRight = Math.max(...placed.map((card) => card.x + card.w));
-
-    expect((rowLeft + rowRight) / 2).toBeCloseTo(contentCenter);
-  });
-
-  // Test: One row per registration batch.
-  // Situation: Two batches arrive back to back with room left in the first
-  //   batch's row, as happens when two query results stream in together.
-  // Expectation: The second batch opens its own row instead of filling the
-  //   leftover slot.
-  it('gives each batch its own row', () => {
+  // Test: One row per set of cards.
+  // Situation: Two sets arrive back to back with room left in the first row.
+  // Expectation: The second set opens its own row.
+  it('gives each set its own row', () => {
     const placement = registerCardPlacement(canvas.editor);
 
-    canvas.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
+    const first = placement.place(createShapeId('a'), CHART, true);
+    canvas.commit(createShapeId('a'), first);
+    const second = placement.place(createShapeId('b'), CHART, true);
 
-    const first = placement.place(createShapeId('batch-1-a'), TABLE, {
-      kind: 'batch',
-      widths: [TABLE.w, TABLE.w],
-    });
-    canvas.commit(createShapeId('batch-1-a'), { ...first, ...TABLE });
-
-    const firstSecondCard = placement.place(
-      createShapeId('batch-1-b'),
-      TABLE,
-      null,
-    );
-    canvas.commit(createShapeId('batch-1-b'), { ...firstSecondCard, ...TABLE });
-
-    const second = placement.place(createShapeId('batch-2-a'), TABLE, {
-      kind: 'batch',
-      widths: [TABLE.w],
-    });
-
-    expect(firstSecondCard.y).toBe(first.y);
-    expect(second.y).toBeGreaterThan(first.y);
-  });
-
-  // Test: A batch's row is centered on the canvas's content.
-  // Situation: Mixed-width batch of three cards under a single existing card.
-  // Expectation: The row's midpoint matches the content's midpoint.
-  it('centers a batch row on the existing content', () => {
-    const placement = registerCardPlacement(canvas.editor);
-
-    canvas.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
-    const contentCenter = TABLE.w / 2;
-
-    const widths = [TABLE.w, TABLE.w, CHART.w];
-    const sizes = [TABLE, TABLE, CHART];
-    const placed = sizes.map((size, index) => {
-      const position = placement.place(
-        createShapeId(`card-${index}`),
-        size,
-        index === 0 ? { kind: 'batch', widths } : null,
-      );
-      canvas.commit(createShapeId(`card-${index}`), { ...position, ...size });
-      return { ...position, ...size };
-    });
-
-    const rowLeft = Math.min(...placed.map((card) => card.x));
-    const rowRight = Math.max(...placed.map((card) => card.x + card.w));
-
-    expect((rowLeft + rowRight) / 2).toBeCloseTo(contentCenter);
-  });
-
-  // Test: Repeated single-card batches do not walk sideways.
-  // Situation: Three one-card batches added in sequence.
-  // Expectation: Every batch lands at the same x — a row width assumed rather
-  //   than measured would bias each row and drag the next one further out.
-  it('does not drift horizontally across successive batches', () => {
-    const placement = registerCardPlacement(canvas.editor);
-
-    canvas.commit(createShapeId('existing'), { x: 0, y: 0, ...TABLE });
-
-    const xs = [0, 1, 2].map((index) => {
-      const id = createShapeId(`solo-${index}`);
-      const position = placement.place(id, TABLE, {
-        kind: 'batch',
-        widths: [TABLE.w],
-      });
-      canvas.commit(id, { ...position, ...TABLE });
-      return position.x;
-    });
-
-    expect(new Set(xs).size).toBe(1);
-    expect(xs[0]).toBe(0);
-  });
-
-  // Test: A stray card occupying the next slot.
-  // Situation: A card sits exactly where the row's next slot would go.
-  // Expectation: Placement drops to a new row rather than overlapping it.
-  it('avoids a stray card blocking the next slot in the row', () => {
-    const placement = registerCardPlacement(canvas.editor);
-
-    const first = placement.place(createShapeId('first'), TABLE, null);
-    canvas.commit(createShapeId('first'), { ...first, ...TABLE });
-
-    const blockerBounds: CardBounds = {
-      x: first.x + TABLE.w + LAPTOP_GUTTER,
-      y: first.y,
-      ...TABLE,
-    };
-    canvas.commit(createShapeId('blocker'), blockerBounds);
-
-    const second = placement.place(createShapeId('second'), TABLE, null);
-
-    expect(overlaps({ ...second, ...TABLE }, blockerBounds)).toBe(false);
+    expect(second.x).toBe(first.x);
     expect(second.y).toBeGreaterThan(first.y);
   });
 });

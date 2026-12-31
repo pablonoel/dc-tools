@@ -82,9 +82,9 @@
   overflow-y: auto;
   color: rgb(var(--color-query-content-subtle));
   caret-color: rgb(var(--color-query-accent));
+  field-sizing: content;
   outline: none;
   scrollbar-width: thin;
-  field-sizing: content;
 
   // Support manual resizing if content-based sizing isn't supported
   @supports not (field-sizing: content) {

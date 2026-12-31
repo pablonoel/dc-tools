@@ -1,5 +1,6 @@
 'use client';
 
+import { m } from 'motion/react';
 import type {
   ComponentPropsWithRef,
   ComponentType,
@@ -12,6 +13,7 @@ import { IconDragIndicator } from '~/components/primitives/icons/drag_indicator'
 import s from './base.module.scss';
 import { useCardClearTextSelection } from './use_card_clear_text_selection';
 import { useCardDragHandle } from './use_card_drag_handle';
+import { useCardMotion } from './use_card_motion';
 import { useCardTextClipboard } from './use_card_text_clipboard';
 
 /**
@@ -65,9 +67,14 @@ export const CardBase = ({
 
   const startDragging = useCardDragHandle(id);
 
+  const { ref, isDragged, style } = useCardMotion(id);
+
   return (
-    <article
+    <m.article
+      ref={ref}
       className={s.container}
+      style={style}
+      data-is-dragged={isDragged}
       data-is-loading={isLoading}
       data-selection={selection}
       // Unselected: a pointerdown here would otherwise fall through to
@@ -161,6 +168,6 @@ export const CardBase = ({
       >
         {children}
       </div>
-    </article>
+    </m.article>
   );
 };

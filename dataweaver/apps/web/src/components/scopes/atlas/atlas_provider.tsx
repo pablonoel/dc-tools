@@ -12,27 +12,28 @@ import {
 } from 'react';
 import { createShapeId, type Editor, type TLShapeId, Tldraw } from 'tldraw';
 import s from './atlas_provider.module.scss';
+import { fitCardWidth, resolveLayoutArea } from './card_layout';
 import {
   ATLAS_COMPONENTS,
   ATLAS_OVERLAYS,
   ATLAS_OVERRIDES,
   ATLAS_SHAPES,
   CARD_VARIANT_SIZE_DEFAULT,
-  ZOOM_STEPS,
 } from './config';
 import { ExportProvider } from './export_provider';
 import { type AtlasContent, type CardVariant, contentToShape } from './helpers';
 import { QueryProvider } from './query_provider';
 import { registerCardBringToFront } from './register_card_bring_to_front';
 import { type CardClones, registerCardClones } from './register_card_clones';
+import { registerCardFlow } from './register_card_flow';
 import { registerCardFocus } from './register_card_focus';
 import {
   type CardPlacement,
-  type RowStart,
   registerCardPlacement,
 } from './register_card_placement';
 import { registerCardStoreSync } from './register_card_store_sync';
 import { registerCardTabNavigation } from './register_card_tab_navigation';
+import { registerViewportFit } from './register_viewport_fit';
 
 /** The content shape that corresponds to a given card variant. */
 type ContentForVariant<TVariant extends CardVariant> = Extract<
@@ -58,16 +59,15 @@ export interface AtlasContextProps {
   editor: Editor | null;
 
   /**
-   * Add a card to the canvas. Pass `rowStart` when this card opens a row of
-   * its own — see `CardPlacement['place']`. Callers that register several
-   * cards at once pass it on the first of the set, with every card's width,
-   * so the row can be centered before any of them exist.
+   * Add a card to the canvas. Callers that add several cards at once set
+   * `opensRow` on the first only, so the rest flow into its row.
    */
   add<TVariant extends CardVariant>(
     content: ContentForVariant<TVariant>,
     /** Reuse a caller-owned shape id (e.g. the card registry key). */
     customId?: TLShapeId,
-    rowStart?: RowStart | null,
+    /** @default true */
+    opensRow?: boolean,
   ): CardHandle<TVariant>;
 }
 
@@ -111,8 +111,8 @@ export const AtlasProvider = ({ children, licenseKey }: AtlasProviderProps) => {
   const canvasReadyRef = useRef(createDeferred<AtlasCanvas>());
 
   const mounted = useCallback((editor: Editor) => {
-    // Define camera zoom levels
-    editor.setCameraOptions({ zoomSteps: [...ZOOM_STEPS] });
+    // The canvas is fixed at 100%
+    editor.setCameraOptions({ zoomSteps: [1] });
 
     // Style built-in theme to match our design system
     editor.updateThemes((themes) => {
@@ -124,8 +124,10 @@ export const AtlasProvider = ({ children, licenseKey }: AtlasProviderProps) => {
       return themes;
     });
 
-    // Register our custom card placement, clone tracking, store syncing and tab
+    // Register our custom viewport fitting, card flow, card placement, clone tracking, store syncing and tab
     // navigation systems respectively
+    const cleanupViewportFit = registerViewportFit(editor);
+    const cleanupCardFlow = registerCardFlow(editor);
     const placement = registerCardPlacement(editor);
     const clones = registerCardClones(editor);
     const cleanupStoreSync = registerCardStoreSync(editor);
@@ -146,6 +148,8 @@ export const AtlasProvider = ({ children, licenseKey }: AtlasProviderProps) => {
     editor.getContainer().dataset.isMounted = 'true';
 
     return () => {
+      cleanupViewportFit();
+      cleanupCardFlow();
       placement.cleanup();
       clones.cleanup();
       cleanupStoreSync();
@@ -164,20 +168,21 @@ export const AtlasProvider = ({ children, licenseKey }: AtlasProviderProps) => {
   const providerValue = useMemo<AtlasContextProps>(
     () => ({
       editor,
-      add: (content, customId, rowStart = null) => {
+      add: (content, customId, opensRow = true) => {
         const shapeId = customId ?? createShapeId();
 
         // First: Create the shape with any immediately available content, once
         // the editor has mounted (immediately, if it already has)
         canvasReadyRef.current.promise.then(({ editor, placeCard }) => {
           const size = CARD_VARIANT_SIZE_DEFAULT[content.variant];
-          const position = placeCard(shapeId, size, rowStart);
+          const { x, y, w } = placeCard(shapeId, size, opensRow);
+          const { meta } = fitCardWidth(size.w, {}, resolveLayoutArea(editor));
           editor.createShape({
-            ...contentToShape(shapeId, content, position, size),
+            ...contentToShape(shapeId, content, { x, y }, { ...size, w }),
 
             // Stamp the origin ID so clones (copy/paste) can trace back to the
             // card they came from and mirror its streamed updates
-            meta: { originId: shapeId },
+            meta: { ...meta, originId: shapeId, opensRow },
           });
         });
 

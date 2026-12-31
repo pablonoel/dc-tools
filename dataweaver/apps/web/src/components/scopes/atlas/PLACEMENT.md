@@ -1,145 +1,83 @@
-# Atlas card placement
+# Atlas canvas layout
 
-How cards get their position on the tldraw canvas, and how the camera follows
-them. Everything described here lives in
-[`register_card_placement.ts`](register_card_placement.ts)
-(`registerCardPlacement`), configured by
-`CARD_GRID` in [`config.ts`](config.ts), and wired up once in
+The canvas behaves like a page: it is as wide as the viewport, fixed at 100%,
+and scrolls vertically only. Every card holds a slot in a row, so cards never
+overlap; what doesn't fit the width wraps to a new row.
+
+| File | Role |
+|---|---|
+| [`card_layout.ts`](card_layout.ts) | The layout area and the pure rules: fit, contain, wrap, insert |
+| [`register_card_flow.ts`](register_card_flow.ts) | Keeps cards in their slots; dragging to reorder |
+| [`register_card_placement.ts`](register_card_placement.ts) | Where new cards and clones land |
+| [`register_viewport_fit.ts`](register_viewport_fit.ts) | Camera lock, keeping cards and text inside the page |
+| [`scroll.ts`](scroll.ts) | Scroll limits and scrolling content into view |
+
+Margins, gutters and scroll insets are configured in [`config.ts`](config.ts)
+(`CARD_GRID`, `SCROLL_INSET_*`). Everything is wired up in
 [`atlas_provider.tsx`](atlas_provider.tsx)'s `onMount`.
 
-## The model: cards flow like text
+## Camera
 
-Placement is a **cursor**, not a spatial search. Only the last few cards and
-the canvas's outer extents matter:
+Every camera write passes through one `beforeChange` handler that holds `x` at
+0 and zoom at 1, and limits `y` to the content. That covers the wheel, pinch,
+hand tool, edge scrolling and animations. tldraw's zoom actions, including
+their shortcuts, are disabled in `config.ts`. Maps inside chart cards keep
+their own zoom.
 
-- Each new card lands against the **previous card's right edge + gutter**, on
-  the same row top — unless another card already occupies that slot, in which
-  case the card wraps instead. This is the one collision check placement
-  makes, and it covers only the row in progress.
-- A row holds at most the breakpoint's **column count**: 1 below the tablet
-  breakpoint, 2 below laptop, 3 above (`CARD_GRID`, which
-  also sets the per-breakpoint gutter). Breakpoints match against the
-  **browser window in screen px** — never the zoomed page — so zoom can't
-  change how many cards stack.
-- When the row is full or the next slot is blocked, the card **wraps** below
-  both the **tracked row** and the **lowest card on the canvas**, whichever
-  sits lower. Both terms are needed: the tracked row can be stale (see
-  *Rooting*), and the canvas cannot see cards created earlier in the same
-  atomic operation, since tldraw publishes them only once the whole operation
-  commits. Uneven card heights never stagger the grid.
-- A card that **opens a batch** always starts a row of its own, so a set of
-  cards arriving together lands on one line instead of splitting across an
-  older row's leftover slots.
-- Cards always use their `CARD_VARIANT_SIZE_DEFAULT` width — never capped
-  to the breakpoint's column width, so a full row may run wider than the
-  viewport at low column counts.
+## New cards
 
-The cursor tracks the current row (ids + footprints), the row's start x, and
-`gridIds` — every card placed since the grid was last rooted. Row bounds are
-re-read from the store at each placement, so resizes and auto-height shrinks
-are respected; entries not yet committed (multi-card paste siblings, which
-place before the batch commits) keep their placement bounds.
+- The first card of a set arriving together (a query result, a paste) opens a
+  row at the left margin, below every existing card.
+- Each following card sits to the right of the previous one, unless it would
+  cross the right edge. Then it opens a new row.
+- A card wider than the layout area is narrowed to fit it.
 
-## Where a new row starts horizontally
+Only the first card of a set is scrolled into view.
 
-A wrap within a batch keeps the grid's current x. A card that opens a batch
-centers its row under the canvas's content, using the width the row will
-really occupy. That needs every width in the batch before the first card is
-placed, which the two callers supply:
+## Flow
 
-- **The query flow** registers a result's cards in one store update, so
-  `sync_store` passes their widths to `add`.
-- **Clones** (paste, drop, duplicate) are positioned in a `beforeCreate`
-  handler, which tldraw hands one record at a time — the first clone cannot
-  see its siblings. Every creation funnels through `editor.createShapes`
-  though, which receives the whole set in one array, so placement wraps that
-  method and reads the widths there.
+Whenever a card is created, deleted, moved or resized, or the viewport's width
+changes, all cards are laid out again in reading order (row by row, left to
+right). Positions on the page are the only record of that order, so undo, redo
+and import need nothing extra.
 
-A row whose widths never arrive keeps the grid's x instead of centering. The
-width is never assumed: an assumed width biases every row toward the side the
-estimate overshoots, and because each biased row widens the content that the
-next row is centered against, successive batches walk further out.
+- **Row breaks**: the first card of a set carries `meta.opensRow`, which keeps
+  each query on rows of its own.
+- **Widths**: a card narrowed to fit remembers its preferred width in `meta`
+  and grows back when there is room, unless the user resized it since.
+- **Undo**: cards displaced by a drag, resize or delete return with it. Layout
+  caused by the window or by content changing height is not a step.
 
+## Dragging
 
-## Rooting and re-rooting
+A dragged card follows the pointer while the others make room for it: it takes
+the slot closest to where it is held, and the cards from there on shift to the
+side or wrap below. On release it drops into that slot. Taking the first slot
+of a row takes over its row break; a card held below every row gets a new one.
+Several selected cards move as one block.
 
-- **Empty canvas** → the grid roots at the viewport's top-left.
-- **User moves a card** → the grid re-roots there: the moved card becomes the
-  sole member of the cursor's row, so later rows wrap back to its x and the
-  next card lands beside it — unless that card opens a batch, which always
-  starts a row of its own. A "move" is any user change
-  that shifts x/y while leaving w/h alone — drags, arrow-key nudges, align —
-  detected structurally in an `afterChange` handler rather than via tool
-  state (tool-state gating proved unreliable). Resizes change w/h together
-  with x/y and do not re-root. Multi-card move → the last card reported wins.
-  Note: undoing a move also re-roots (it's an x/y-only user change).
-- **No tracked cursor but cards exist** (fresh mount over a populated canvas,
-  or the tracked row was fully deleted) → a cursor is derived from geometry:
-  the bottom-most-then-right-most card counts as last placed, and the cards
-  sharing its row top form the current row.
-- **Deleted cards** are pruned from the cursor; deleting the whole tracked
-  row drops the cursor so the next placement re-derives.
+tldraw always holds a card's real position, on the shape element. Motion only
+animates the card inside it, as an offset and distortion that end at zero, so
+the two never write to the same style. See
+[`use_card_motion.ts`](../../elements/card/use_card_motion.ts).
+
+Free text is not part of the flow. It can sit anywhere, but is held inside the
+page and wraps once it fills the width.
 
 ## Clones (copy / paste / duplicate)
 
-Cards created outside the `add` flow (detected by `meta.originId` differing
-from the shape's own id) are positioned onto the grid in a
-`beforeCreate` handler — pastes and duplicates follow the same flow as new
-cards, with the first clone of the operation opening the row. Three
-exceptions / gotchas:
+Cards created outside the `add` flow (`meta.originId` differs from the shape's
+own id) are positioned in a `beforeCreate` handler, following the rules above.
 
-- **`editor.createShapes` is wrapped.** The `beforeCreate` handler is given
-  one record at a time, so it reports the batch from the one method every
-  creation passes through, and the first clone centers its row on it. The
-  editor's own method is put back on cleanup.
-- **Alt-drag duplicates** are created mid-drag with the pointer deciding
-  where they go; they're left alone, and the move tracker re-roots the grid
-  to them as they're dragged.
-- **tldraw's paste re-centering is vetoed.** tldraw's
-  `putContentOntoCurrentPage` checks, *after* creating pasted shapes, whether
-  any of them overlaps the viewport — if none do, it translates them all to
-  the viewport's center. Since placement often puts a paste on a row outside
-  the current view, that would tear cards off the grid. Cards placed within
-  the current synchronous task are therefore immune to position changes (a
-  `beforeChange` veto backed by a microtask-scoped set); the camera goes to
-  the card instead of the card to the camera. Side effect: "paste at cursor"
-  (context-menu paste) is also overridden — pastes always join the grid.
-
-## Camera (`keepInView`)
-
-After every card creation, in order:
-
-1. Card already fully in the viewport → leave the camera alone.
-2. If the frame fits without zooming out past `MIN_ZOOM` → zoom to it. The
-   frame is the whole **canvas** when the card opened a new row, so the row is
-   seen in the context of everything already there; otherwise it is the
-   **grid being built** (the cursor's `gridIds`), which may exclude older
-   clusters far away.
-3. Otherwise → pan to center the new card.
-
-On the single-column (mobile) breakpoint step 2 is skipped: the canvas is
-treated as a vertical scrolling feed, so the camera always pans down to the
-new card instead of zooming out to fit the stack. And when several cards
-arrive in one batch (a multi-card query, a multi-card paste), only the
-**first** of the set is revealed — the camera pans to it and stays, rather
-than chasing each card to the bottom of the stack.
-
-> [!NOTE]
-> Step 2 reads a flag set by the last `place()` call. tldraw runs every
-> `beforeCreate` of an atomic operation before any `afterCreate`, so during a
-> multi-card paste the flag describes the last card placed rather than the one
-> being revealed. Cards from the `add` flow are unaffected — each completes
-> its place-then-create before the next begins.
+- **Alt-drag duplicates** are dragged like any other card.
+- **tldraw's paste re-centering is vetoed.** tldraw moves a paste that lands
+  off-screen to the viewport's center, which would tear cards off their row.
+  Cards placed in the current synchronous task are immune to position changes.
+  Side effect: "paste at cursor" also joins the rows.
 
 ## Known trade-offs (deliberate)
 
-- **Collision checks are limited to the next slot in the row.** Deleting a
-  card leaves a hole (no gap-filling), and a new row clears the canvas floor
-  rather than searching for free space, so a card parked far below pushes
-  later rows below it. Chosen for predictability.
-- **Auto-height timing**: cards are created at their variant's max height and
-  shrink to content after first paint (`useCardAutoHeight`). Placements that
-  happen before the shrink (e.g. several cards streaming in from one query)
-  space rows by the reserved heights, leaving larger vertical gaps than
-  placements made after paint. Accepted for now.
-
+- **No free placement**: cards can be reordered, not parked at a position.
+  Nudging one with the arrow keys returns it to its slot.
+- **Auto-height timing**: cards are created at their variant's maximum height
+  and shrink to content after first paint, so the rows below move up then.

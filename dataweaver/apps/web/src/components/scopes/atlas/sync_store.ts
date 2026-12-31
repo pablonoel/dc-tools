@@ -21,7 +21,6 @@ import type {
 } from '~/server/types';
 import { useAtlasStore } from '~/store';
 import { type CardHandle, useAtlas } from './atlas_provider';
-import { CARD_VARIANT_SIZE_DEFAULT } from './config';
 import type { AtlasContent, CardVariant } from './helpers';
 
 // --- Derivation functions ---
@@ -360,7 +359,7 @@ export const useStoreShapeSync = () => {
 
         // Detect new cards. Everything registered in a single store update
         // belongs to one batch (a query result's table/notes/chart), so the
-        // first card of the set opens a row sized for all of them. Keying the
+        // first card of the set opens a row and the rest follow. Keying the
         // row off the batch rather than off task timing keeps one row per
         // result regardless of how the stream packs events into chunks.
         const created: { shapeId: string; content: AtlasContent }[] = [];
@@ -393,16 +392,8 @@ export const useStoreShapeSync = () => {
           created.push({ shapeId, content });
         }
 
-        const batchWidths = created.map(
-          ({ content }) => CARD_VARIANT_SIZE_DEFAULT[content.variant].w,
-        );
-
         created.forEach(({ shapeId, content }, index) => {
-          const handle = add(
-            content,
-            shapeId as TLShapeId,
-            index === 0 ? { kind: 'batch', widths: batchWidths } : null,
-          );
+          const handle = add(content, shapeId as TLShapeId, index === 0);
           handles.set(shapeId, handle);
         });
 
